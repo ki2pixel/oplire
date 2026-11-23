@@ -1,8 +1,8 @@
-# Analyse et Contournement du Verrouillage Client OpenCode 2.3+ (Free Limit Lockout)
+# Analyse et Contournement du Verrouillage Client OpenCode 2.3+ & 2.4+ (Free Limit Lockout)
 **Document de Référence Technique — Projet `oplire` (v3.0.0)**
 **Auteur :** Équipe d'Ingénierie `oplire`
-**Date :** 13 Novembre 2026
-**Cible :** OpenCode Desktop v2.3.6 / OpenCode CLI v2.3.0
+**Date :** 13 Novembre 2026 (Mis à jour le 23 Novembre 2026)
+**Cible :** OpenCode Desktop v2.3.0 - v2.4.0 / OpenCode CLI v2.3.0 - v2.4.0
 
 ---
 
@@ -184,8 +184,11 @@ Pour éviter que l'état mémoire d'une fenêtre déjà ouverte ne bascule en mo
    - *Effet :* Le setter `r("resetAt", ...)` n'est jamais exécuté.
 
 3. **Désactiver la popup modale d'upsell :**
-   - *Cible :* `if(t.type===`provider.free-limit`)return h(m,e);` (47 octets)
-   - *Remplacement :* `if(t.type===`provider.free-xxxxx`)return h(m,e);` (47 octets)
+   - *Cibles (selon version / nommage du minificateur) :*
+     - OpenCode 2.3.0 / 2.3.1 : `if(t.type===`provider.free-limit`)return h(m,e);` (47 octets)
+     - OpenCode 2.3.2 : `if(t.type===`provider.free-limit`)return m(p,e);` (47 octets)
+     - OpenCode 2.4.0 : `if(t.type===`provider.free-limit`)return h(m,e);` (47 octets)
+   - *Remplacement :* `if(t.type===`provider.free-xxxxx`)return ...;` (47 octets conservés)
    - *Effet :* Aucune boîte de dialogue modale intrusive ne vient bloquer l'écran.
 
 4. **Préservation de la restauration du prompt :**
@@ -209,24 +212,39 @@ Si une mise à jour ultérieure d'OpenCode écrase `/opt/OpenCode/resources/app.
      "UPDATE state SET value = '{\"resetAt\":null}' WHERE name = 'opencode.global.dat' AND key = 'free-limit';"
    ```
 
-2. **Script Python de Patch Automatique `patch-opencode-free-limit.py` :**
-   Le script suivant applique le patch en préservant l'intégrité de l'archive :
+2. **Script Python de Patch Automatique `scripts/patch-opencode-free-limit.py` :**
+   Le script suivant applique le patch en préservant l'intégrité de l'archive et supporte les versions 2.3.0, 2.3.1, 2.3.2 et 2.4.0 :
 
    ```python
    #!/usr/bin/env python3
-   import sys, shutil
+   import sys, shutil, os
 
    asar_path = "/opt/OpenCode/resources/app.asar"
    backup_path = asar_path + ".backup-orig"
+   version_path = "/opt/OpenCode/resources/opencode-cli.version"
 
-   # Créer une sauvegarde initiale si inexistante
-   import os
+   # Sauvegarde versionnée
+   version_str = "unknown"
+   if os.path.exists(version_path):
+       try:
+           with open(version_path) as vf:
+               version_str = vf.read().strip()
+       except Exception:
+           pass
+
+   version_backup = f"{asar_path}.backup-{version_str}"
+   if not os.path.exists(version_backup):
+       shutil.copyfile(asar_path, version_backup)
+       print(f"Sauvegarde versionnée créée : {version_backup}")
+
    if not os.path.exists(backup_path):
        shutil.copyfile(asar_path, backup_path)
-       print(f"Sauvegarde créée : {backup_path}")
+       print(f"Sauvegarde originale créée : {backup_path}")
 
    with open(asar_path, "rb") as f:
        data = f.read()
+
+   orig_len = len(data)
 
    # Patch 1: Rendre active() toujours faux
    t1_old = b"return!e()&&t!==null&&t>i()"
@@ -236,17 +254,32 @@ Si une mise à jour ultérieure d'OpenCode écrase `/opt/OpenCode/resources/app.
    t2_old = b"e.data.error.type===`provider.free-limit`&&r(`resetAt`"
    t2_new = b"e.data.error.type===`provider.free-xxxxx`&&r(`resetAt`"
 
-   # Patch 3: Neutraliser la modale upsell
-   t3_old = b"if(t.type===`provider.free-limit`)return h(m,e);"
-   t3_new = b"if(t.type===`provider.free-xxxxx`)return h(m,e);"
+   # Patch 3: Neutraliser la modale upsell (variantes de minification)
+   t3_variants = [
+       (b"if(t.type===`provider.free-limit`)return m(p,e);", b"if(t.type===`provider.free-xxxxx`)return m(p,e);"),  # v2.3.2
+       (b"if(t.type===`provider.free-limit`)return h(m,e);", b"if(t.type===`provider.free-xxxxx`)return h(m,e);"),  # v2.3.1
+   ]
+
+   t3_already_patched = any(data.count(patched) == 1 for _, patched in t3_variants)
+   if data.count(t1_new) == 1 and data.count(t2_new) == 1 and t3_already_patched:
+       print("OpenCode app.asar est déjà patché !")
+       sys.exit(0)
 
    assert data.count(t1_old) == 1, "t1_old introuvable ou multiple"
    assert data.count(t2_old) == 1, "t2_old introuvable ou multiple"
-   assert data.count(t3_old) == 1, "t3_old introuvable ou multiple"
+
+   matched_t3 = None
+   for old, new in t3_variants:
+       if data.count(old) == 1:
+           matched_t3 = (old, new)
+           break
+   assert matched_t3 is not None, "t3_old introuvable (aucune variante connue)"
 
    data = data.replace(t1_old, t1_new)
    data = data.replace(t2_old, t2_new)
-   data = data.replace(t3_old, t3_new)
+   data = data.replace(matched_t3[0], matched_t3[1])
+
+   assert len(data) == orig_len, f"Taille altérée: {len(data)} != {orig_len}"
 
    with open(asar_path, "wb") as f:
        f.write(data)
@@ -255,7 +288,7 @@ Si une mise à jour ultérieure d'OpenCode écrase `/opt/OpenCode/resources/app.
    ```
    Exécution :
    ```bash
-   sudo python3 patch-opencode-free-limit.py
+   sudo python3 scripts/patch-opencode-free-limit.py
    ```
 3. **Recharger la fenêtre :**
    Dans OpenCode Desktop, faire `Ctrl + R` pour charger les modifications.
