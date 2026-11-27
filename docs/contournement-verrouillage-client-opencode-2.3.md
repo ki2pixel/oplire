@@ -1,8 +1,8 @@
 # Analyse et Contournement du Verrouillage Client OpenCode 2.3+ & 2.4+ (Free Limit Lockout)
 **Document de Référence Technique — Projet `oplire` (v3.0.0)**
 **Auteur :** Équipe d'Ingénierie `oplire`
-**Date :** 13 Novembre 2026 (Mis à jour le 23 Novembre 2026)
-**Cible :** OpenCode Desktop v2.3.0 - v2.4.0 / OpenCode CLI v2.3.0 - v2.4.0
+**Date :** 13 Novembre 2026 (Mis à jour le 27 Novembre 2026)
+**Cible :** OpenCode Desktop v2.3.0 - v2.4.2 / OpenCode CLI v2.3.0 - v2.4.2
 
 ---
 
@@ -187,7 +187,7 @@ Pour éviter que l'état mémoire d'une fenêtre déjà ouverte ne bascule en mo
    - *Cibles (selon version / nommage du minificateur) :*
      - OpenCode 2.3.0 / 2.3.1 : `if(t.type===`provider.free-limit`)return h(m,e);` (47 octets)
      - OpenCode 2.3.2 : `if(t.type===`provider.free-limit`)return m(p,e);` (47 octets)
-     - OpenCode 2.4.0 : `if(t.type===`provider.free-limit`)return h(m,e);` (47 octets)
+     - OpenCode 2.4.0 / 2.4.2 : `if(t.type===`provider.free-limit`)return h(m,e);` (47 octets)
    - *Remplacement :* `if(t.type===`provider.free-xxxxx`)return ...;` (47 octets conservés)
    - *Effet :* Aucune boîte de dialogue modale intrusive ne vient bloquer l'écran.
 
@@ -213,7 +213,7 @@ Si une mise à jour ultérieure d'OpenCode écrase `/opt/OpenCode/resources/app.
    ```
 
 2. **Script Python de Patch Automatique `scripts/patch-opencode-free-limit.py` :**
-   Le script suivant applique le patch en préservant l'intégrité de l'archive et supporte les versions 2.3.0, 2.3.1, 2.3.2 et 2.4.0 :
+   Le script suivant applique le patch en préservant l'intégrité de l'archive et supporte les versions 2.3.0, 2.3.1, 2.3.2, 2.4.0 et 2.4.2 :
 
    ```python
    #!/usr/bin/env python3
@@ -257,7 +257,7 @@ Si une mise à jour ultérieure d'OpenCode écrase `/opt/OpenCode/resources/app.
    # Patch 3: Neutraliser la modale upsell (variantes de minification)
    t3_variants = [
        (b"if(t.type===`provider.free-limit`)return m(p,e);", b"if(t.type===`provider.free-xxxxx`)return m(p,e);"),  # v2.3.2
-       (b"if(t.type===`provider.free-limit`)return h(m,e);", b"if(t.type===`provider.free-xxxxx`)return h(m,e);"),  # v2.3.1
+       (b"if(t.type===`provider.free-limit`)return h(m,e);", b"if(t.type===`provider.free-xxxxx`)return h(m,e);"),  # v2.3.1, v2.4.0, v2.4.2
    ]
 
    t3_already_patched = any(data.count(patched) == 1 for _, patched in t3_variants)

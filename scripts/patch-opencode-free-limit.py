@@ -3,7 +3,7 @@
 Patch OpenCode Desktop app.asar to neutralize client-side Free Limit lockout (OpenCode 2.3+ & 2.4+).
 
 Preserves exact byte lengths so asar archive offsets and headers remain 100% valid.
-Supports OpenCode 2.3.0, 2.3.1, 2.3.2, and 2.4.0 minifier variants.
+Supports OpenCode 2.3.0, 2.3.1, 2.3.2, 2.4.0, and 2.4.2 minifier variants.
 """
 
 import os
@@ -59,12 +59,12 @@ def main():
     t2_old = b"e.data.error.type===`provider.free-limit`&&r(`resetAt`"
     t2_new = b"e.data.error.type===`provider.free-xxxxx`&&r(`resetAt`"
 
-    # Target 3: Neutralize upsell modal dialog trigger (supports v2.3.1, v2.3.2, and v2.4.0 minifier variants)
-    # v2.3.2:          if(t.type===`provider.free-limit`)return m(p,e); (47 bytes)
-    # v2.3.1 / v2.4.0: if(t.type===`provider.free-limit`)return h(m,e); (47 bytes)
+    # Target 3: Neutralize upsell modal dialog trigger (supports v2.3.1, v2.3.2, v2.4.0, and v2.4.2 minifier variants)
+    # v2.3.2:                  if(t.type===`provider.free-limit`)return m(p,e); (47 bytes)
+    # v2.3.1 / v2.4.0 / v2.4.2: if(t.type===`provider.free-limit`)return h(m,e); (47 bytes)
     t3_variants = [
         (b"if(t.type===`provider.free-limit`)return m(p,e);", b"if(t.type===`provider.free-xxxxx`)return m(p,e);"),  # v2.3.2
-        (b"if(t.type===`provider.free-limit`)return h(m,e);", b"if(t.type===`provider.free-xxxxx`)return h(m,e);"),  # v2.3.1, v2.4.0
+        (b"if(t.type===`provider.free-limit`)return h(m,e);", b"if(t.type===`provider.free-xxxxx`)return h(m,e);"),  # v2.3.1, v2.4.0, v2.4.2
     ]
 
     # Check if already patched
