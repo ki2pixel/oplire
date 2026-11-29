@@ -1,8 +1,8 @@
 # Analyse et Contournement du Verrouillage Client OpenCode 2.3+ & 2.4+ (Free Limit Lockout)
 **Document de Référence Technique — Projet `oplire` (v3.0.0)**
 **Auteur :** Équipe d'Ingénierie `oplire`
-**Date :** 13 Novembre 2026 (Mis à jour le 27 Novembre 2026)
-**Cible :** OpenCode Desktop v2.3.0 - v2.4.2 / OpenCode CLI v2.3.0 - v2.4.2
+**Date :** 13 Novembre 2026 (Mis à jour le 29 Novembre 2026)
+**Cible :** OpenCode Desktop v2.3.0 - v2.4.3 / OpenCode CLI v2.3.0 - v2.4.3
 
 ---
 
@@ -188,6 +188,7 @@ Pour éviter que l'état mémoire d'une fenêtre déjà ouverte ne bascule en mo
      - OpenCode 2.3.0 / 2.3.1 : `if(t.type===`provider.free-limit`)return h(m,e);` (47 octets)
      - OpenCode 2.3.2 : `if(t.type===`provider.free-limit`)return m(p,e);` (47 octets)
      - OpenCode 2.4.0 / 2.4.2 : `if(t.type===`provider.free-limit`)return h(m,e);` (47 octets)
+     - OpenCode 2.4.3 : `if(t.type===`provider.free-limit`)return m(p,e);` (47 octets)
    - *Remplacement :* `if(t.type===`provider.free-xxxxx`)return ...;` (47 octets conservés)
    - *Effet :* Aucune boîte de dialogue modale intrusive ne vient bloquer l'écran.
 
@@ -213,81 +214,150 @@ Si une mise à jour ultérieure d'OpenCode écrase `/opt/OpenCode/resources/app.
    ```
 
 2. **Script Python de Patch Automatique `scripts/patch-opencode-free-limit.py` :**
-   Le script suivant applique le patch en préservant l'intégrité de l'archive et supporte les versions 2.3.0, 2.3.1, 2.3.2, 2.4.0 et 2.4.2 :
+   Le script suivant applique le patch en préservant l'intégrité de l'archive et supporte les versions 2.3.0, 2.3.1, 2.3.2, 2.4.0, 2.4.2 et 2.4.3 :
 
    ```python
    #!/usr/bin/env python3
-   import sys, shutil, os
+   """
+   Patch OpenCode Desktop app.asar to neutralize client-side Free Limit lockout (OpenCode 2.3+ & 2.4+).
 
-   asar_path = "/opt/OpenCode/resources/app.asar"
-   backup_path = asar_path + ".backup-orig"
-   version_path = "/opt/OpenCode/resources/opencode-cli.version"
+   Preserves exact byte lengths so asar archive offsets and headers remain 100% valid.
+   Supports OpenCode 2.3.0, 2.3.1, 2.3.2, 2.4.0, 2.4.2, and 2.4.3 minifier variants.
+   """
 
-   # Sauvegarde versionnée
-   version_str = "unknown"
-   if os.path.exists(version_path):
-       try:
-           with open(version_path) as vf:
-               version_str = vf.read().strip()
-       except Exception:
-           pass
+   import argparse
+   import os
+   import shutil
+   import sys
 
-   version_backup = f"{asar_path}.backup-{version_str}"
-   if not os.path.exists(version_backup):
-       shutil.copyfile(asar_path, version_backup)
-       print(f"Sauvegarde versionnée créée : {version_backup}")
+   ASAR_PATH = "/opt/OpenCode/resources/app.asar"
+   BACKUP_PATH = ASAR_PATH + ".backup-orig"
+   VERSION_PATH = "/opt/OpenCode/resources/opencode-cli.version"
 
-   if not os.path.exists(backup_path):
-       shutil.copyfile(asar_path, backup_path)
-       print(f"Sauvegarde originale créée : {backup_path}")
+   T1_OLD = b"return!e()&&t!==null&&t>i()"
+   T1_NEW = b"return !1 &&t!==null&&t>i()"
 
-   with open(asar_path, "rb") as f:
-       data = f.read()
+   T2_OLD = b"e.data.error.type===`provider.free-limit`&&r(`resetAt`"
+   T2_NEW = b"e.data.error.type===`provider.free-xxxxx`&&r(`resetAt`"
 
-   orig_len = len(data)
-
-   # Patch 1: Rendre active() toujours faux
-   t1_old = b"return!e()&&t!==null&&t>i()"
-   t1_new = b"return !1 &&t!==null&&t>i()"
-
-   # Patch 2: Neutraliser le setter resetAt
-   t2_old = b"e.data.error.type===`provider.free-limit`&&r(`resetAt`"
-   t2_new = b"e.data.error.type===`provider.free-xxxxx`&&r(`resetAt`"
-
-   # Patch 3: Neutraliser la modale upsell (variantes de minification)
-   t3_variants = [
-       (b"if(t.type===`provider.free-limit`)return m(p,e);", b"if(t.type===`provider.free-xxxxx`)return m(p,e);"),  # v2.3.2
+   T3_VARIANTS = [
+       (b"if(t.type===`provider.free-limit`)return m(p,e);", b"if(t.type===`provider.free-xxxxx`)return m(p,e);"),  # v2.3.2, v2.4.3
        (b"if(t.type===`provider.free-limit`)return h(m,e);", b"if(t.type===`provider.free-xxxxx`)return h(m,e);"),  # v2.3.1, v2.4.0, v2.4.2
    ]
 
-   t3_already_patched = any(data.count(patched) == 1 for _, patched in t3_variants)
-   if data.count(t1_new) == 1 and data.count(t2_new) == 1 and t3_already_patched:
-       print("OpenCode app.asar est déjà patché !")
-       sys.exit(0)
 
-   assert data.count(t1_old) == 1, "t1_old introuvable ou multiple"
-   assert data.count(t2_old) == 1, "t2_old introuvable ou multiple"
+   def read_opencode_version() -> str:
+       if not os.path.exists(VERSION_PATH):
+           return "unknown"
+       try:
+           with open(VERSION_PATH, "r", encoding="utf-8") as vf:
+               return vf.read().strip() or "unknown"
+       except Exception:
+           return "unknown"
 
-   matched_t3 = None
-   for old, new in t3_variants:
-       if data.count(old) == 1:
-           matched_t3 = (old, new)
-           break
-   assert matched_t3 is not None, "t3_old introuvable (aucune variante connue)"
 
-   data = data.replace(t1_old, t1_new)
-   data = data.replace(t2_old, t2_new)
-   data = data.replace(matched_t3[0], matched_t3[1])
+   def analyze_asar(data: bytes):
+       matched_patched_t3 = [pair for pair in T3_VARIANTS if data.count(pair[1]) == 1]
+       if data.count(T1_NEW) == 1 and data.count(T2_NEW) == 1 and len(matched_patched_t3) == 1:
+           return "patched", matched_patched_t3[0]
 
-   assert len(data) == orig_len, f"Taille altérée: {len(data)} != {orig_len}"
+       t1_ok = data.count(T1_OLD) == 1
+       t2_ok = data.count(T2_OLD) == 1
+       matched_t3 = [pair for pair in T3_VARIANTS if data.count(pair[0]) == 1]
+       if t1_ok and t2_ok and len(matched_t3) == 1:
+           return "patchable", matched_t3[0]
 
-   with open(asar_path, "wb") as f:
-       f.write(data)
+       return "incompatible", None
 
-   print("Patch appliqué avec succès sur app.asar !")
+
+   def ensure_backups(version_str: str) -> None:
+       version_backup = f"{ASAR_PATH}.backup-{version_str}"
+       if not os.path.exists(version_backup):
+           print(f"Creating versioned backup: {version_backup}")
+           shutil.copyfile(ASAR_PATH, version_backup)
+
+       if not os.path.exists(BACKUP_PATH):
+           print(f"Creating initial backup: {BACKUP_PATH}")
+           shutil.copyfile(ASAR_PATH, BACKUP_PATH)
+
+
+   def main() -> None:
+       parser = argparse.ArgumentParser(
+           description="Check or patch OpenCode Desktop app.asar to disable client-side Free Limit lockout."
+       )
+       parser.add_argument(
+           "--check",
+           action="store_true",
+           help="Read-only check to verify whether app.asar is patchable or already patched (no sudo required).",
+       )
+       args = parser.parse_args()
+
+       if not os.path.exists(ASAR_PATH):
+           print(f"Error: {ASAR_PATH} not found.")
+           sys.exit(1)
+
+       version_str = read_opencode_version()
+
+       if not args.check and os.geteuid() != 0:
+           print("Error: This script must be run with sudo/root privileges to modify app.asar.")
+           print(f"Usage: sudo {sys.argv[0]} [--check]")
+           sys.exit(1)
+
+       with open(ASAR_PATH, "rb") as f:
+           data = f.read()
+
+       orig_len = len(data)
+       state, variant = analyze_asar(data)
+
+       if args.check:
+           print(f"OpenCode version: {version_str} ({orig_len} bytes)")
+           if state == "patched":
+               print("Status: ALREADY PATCHED")
+               print(f"Target 3 variant active: {variant[1].decode('latin1')}")
+               sys.exit(0)
+           if state == "patchable":
+               print("Status: PATCHABLE (unpatched, all targets matched uniquely)")
+               print(f"Target 3 variant matched: {variant[0].decode('latin1')}")
+               sys.exit(0)
+           print("Status: INCOMPATIBLE (targets missing or ambiguous)")
+           sys.exit(1)
+
+       ensure_backups(version_str)
+
+       if state == "patched":
+           print("OpenCode app.asar is already patched!")
+           sys.exit(0)
+
+       assert data.count(T1_OLD) == 1, "Target 1 not found or ambiguous"
+       assert data.count(T2_OLD) == 1, "Target 2 not found or ambiguous"
+       assert state == "patchable" and variant is not None, (
+           "Target 3 not found or ambiguous (none of the minifier variants matched)"
+       )
+
+       assert len(T1_OLD) == len(T1_NEW), "Target 1 replacement length mismatch"
+       assert len(T2_OLD) == len(T2_NEW), "Target 2 replacement length mismatch"
+       assert len(variant[0]) == len(variant[1]), "Target 3 replacement length mismatch"
+
+       data = data.replace(T1_OLD, T1_NEW)
+       data = data.replace(T2_OLD, T2_NEW)
+       data = data.replace(variant[0], variant[1])
+
+       assert len(data) == orig_len, f"Integrity error: size altered (expected {orig_len}, got {len(data)})"
+
+       with open(ASAR_PATH, "wb") as f:
+           f.write(data)
+
+       print("Success: OpenCode app.asar successfully patched!")
+       print(f"Target 3 variant matched: {variant[0].decode('latin1')} -> {variant[1].decode('latin1')}")
+       print("Restart OpenCode Desktop or press Ctrl+R to reload.")
+
+
+   if __name__ == "__main__":
+       main()
    ```
-   Exécution :
+   Vérification préalable (sans `sudo`) puis exécution :
    ```bash
+   python3 scripts/patch-opencode-free-limit.py --check
    sudo python3 scripts/patch-opencode-free-limit.py
    ```
 3. **Recharger la fenêtre :**
